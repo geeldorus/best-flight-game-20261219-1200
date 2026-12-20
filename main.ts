@@ -12,6 +12,12 @@ const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 function handIn(): void {
   mkdirSync(outDir, { recursive: true });
+  // the forecast-table revision ships four shots; fail loudly if one is stale-missing
+  for (const shot of ['1-cover.jpg', '2-title.jpg', '3-play.jpg', '4-end.jpg']) {
+    if (!existsSync(join(here, 'screenshots', shot))) {
+      throw new Error(`missing screenshots/${shot} — regenerate before hand-in`);
+    }
+  }
   for (const part of ['game', 'screenshots']) {
     const from = join(here, part);
     if (!existsSync(from)) throw new Error(`missing ${part}/ beside main.ts`);
