@@ -82,8 +82,8 @@ export function drawAircraft(c, W, H, s) {
   drawEngine(c, -168, -18, paint, trim, s, false);
   drawEngine(c, 168, -18, paint, trim, s, engineHurt);
 
-  // ---- sample pods under the wings ----
-  for (const side of [-1, 1]) {
+  // ---- sample pods under the wings (until [J] throws them away) ----
+  for (const side of s.pods ? [-1, 1] : []) {
     const px = side * 252;
     const podGrad = c.createLinearGradient(px - 20, 0, px + 20, 0);
     podGrad.addColorStop(0, '#8b929c'); podGrad.addColorStop(0.5, '#e8ecf0'); podGrad.addColorStop(1, '#767d87');
@@ -193,6 +193,19 @@ export function drawAircraft(c, W, H, s) {
     c.beginPath(); c.moveTo(0, -52); c.lineTo(s.damage.gear ? 9 : 0, -52 + drop * 0.8); c.stroke();
     c.fillStyle = '#17191d';
     c.beginPath(); c.ellipse(s.damage.gear ? 10 : 0, -44 + drop * 0.8, 9, 12, s.damage.gear ? 0.4 : 0, 0, 7); c.fill();
+  }
+
+  // jettisoned pods tumbling away below, sample and all
+  if (s.podFallT > 0) {
+    const t = 2.4 - s.podFallT;
+    for (const side of [-1, 1]) {
+      const px = side * (252 + t * 90), py = 40 + t * t * 150;
+      c.save(); c.translate(px, py); c.rotate(side * t * 2.6);
+      c.fillStyle = '#c9ced6';
+      c.beginPath(); c.ellipse(0, 0, 21, 15, 0, 0, 7); c.fill();
+      c.fillStyle = '#2c6e63'; c.fillRect(-21, -6, 42, 7);
+      c.restore();
+    }
   }
 
   c.restore();

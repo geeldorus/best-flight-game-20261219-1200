@@ -16,10 +16,63 @@ export function drawWorld(c, W, H, s) {
   drawVolcano(c, W, H, horizon, s);
   drawClouds(c, W, H, horizon, s);
   drawGround(c, W, H, horizon, s);
+  drawTown(c, W, H, horizon, s);
   drawRunway(c, W, H, horizon, s);
   drawRings(c, W, H, horizon, s);
   drawAshCells(c, W, H, horizon, s);
+  drawRival(c, W, H, horizon, s);
+  if (s.mode === 'fly' || s.mode === 'landing') drawSceneLabels(c, W, H, horizon, s);
   drawParticles(c, W, H, s);
+}
+
+// Small in-world tag: dark plate, two lines, leader to the thing it names.
+function sceneTag(c, x, y, w, line1, line2, col, leadX, leadY) {
+  c.strokeStyle = 'rgba(255,220,170,0.65)'; c.lineWidth = 1.6;
+  c.setLineDash([5, 4]);
+  c.beginPath(); c.moveTo(x + w / 2, y + 21); c.lineTo(leadX, leadY); c.stroke();
+  c.setLineDash([]);
+  c.fillStyle = 'rgba(10,14,20,0.78)';
+  c.beginPath(); c.roundRect(x, y, w, 42, 8); c.fill();
+  c.strokeStyle = col; c.lineWidth = 1.4;
+  c.beginPath(); c.roundRect(x, y, w, 42, 8); c.stroke();
+  c.textAlign = 'left';
+  c.font = '800 13px system-ui, sans-serif'; c.fillStyle = '#f2ead8';
+  c.fillText(line1, x + 11, y + 18);
+  c.font = '650 11.5px system-ui, sans-serif'; c.fillStyle = '#b9c2cc';
+  c.fillText(line2, x + 11, y + 34);
+}
+
+function drawSceneLabels(c, W, H, horizon, s) {
+  const vx = W * 0.27 - s.plane.lat * 46;
+  const peakY = horizon - H * 0.265;
+  // the plume, leaning onto the strip, named where it hangs
+  sceneTag(c, W * 0.335, 84, 308,
+    'ASH PLUME · LEANING ONTO THE STRIP',
+    'counter: stay below 1,200 ft or swing LEFT',
+    'rgba(255,150,80,0.8)', vx + W * 0.27, peakY - 42);
+  // Vespera's front, with its distance, advancing over the right horizon
+  const frontNm = (s.stormLeft / 60 * 1.5).toFixed(1);
+  const shut = `${Math.floor(s.stormLeft / 60)}:${String(Math.ceil(s.stormLeft % 60)).padStart(2, '0')}`;
+  sceneTag(c, W * 0.56, 138, 196,
+    `VESPERA FRONT ${frontNm} NM`,
+    `rain closing · shuts ${shut}`,
+    'rgba(150,175,230,0.8)', W * 0.70, 92);
+  // nearest ash cell, labelled in the scene itself
+  if (s.threat && s.threat.name === 'ASH CELL') {
+    let cell = null, best = 1e9;
+    for (const cl of s.ashCells) {
+      const d = cl.along - s.plane.along;
+      if (d > -0.2 && d < best) { best = d; cell = cl; }
+    }
+    if (cell) {
+      const p = projectAhead(W, H, horizon, s, Math.max(0.15, best), cell.lat, cell.altFt);
+      const swing = cell.lat > s.plane.lat ? 'LEFT' : 'RIGHT';
+      sceneTag(c, Math.max(336, Math.min(W - 640, p.x - 120)), 140, 252,
+        `ASH CELL ${best.toFixed(1)} NM · ${s.threat.state}`,
+        `counter: swing ${swing} or drop below 1,200 ft`,
+        'rgba(255,106,85,0.85)', p.x, p.y - 60);
+    }
+  }
 }
 
 function drawSky(c, W, H, horizon, s) {
@@ -51,8 +104,8 @@ function drawSky(c, W, H, horizon, s) {
 function drawStormWall(c, W, H, horizon, s) {
   // Cyclone Vespera: a bruised wall of cloud eating the right horizon,
   // creeping left as the storm timer runs down.
-  const closeness = 1 - Math.max(0, Math.min(1, s.stormLeft / 260));
-  const wallX = W * (0.99 - closeness * 0.42);
+  const closeness = 1 - Math.max(0, Math.min(1, s.stormLeft / 300));
+  const wallX = W * (0.99 - closeness * 0.46);
   const g = c.createLinearGradient(wallX - 260, 0, W, 0);
   g.addColorStop(0, 'rgba(38,44,66,0)');
   g.addColorStop(0.55, 'rgba(34,40,62,0.82)');
@@ -88,7 +141,7 @@ function drawStormWall(c, W, H, horizon, s) {
 }
 
 function drawVolcano(c, W, H, horizon, s) {
-  const vx = W * 0.25 - s.plane.lat * 46;
+  const vx = W * 0.27 - s.plane.lat * 46;
   const peakY = horizon - H * 0.265;
   const baseHalf = W * 0.235;
   // far rim ridge
@@ -131,18 +184,34 @@ function drawVolcano(c, W, H, horizon, s) {
   cg.addColorStop(0, 'rgba(255,190,90,0.95)');
   cg.addColorStop(1, 'rgba(255,110,40,0)');
   c.fillStyle = cg; c.beginPath(); c.arc(vx, peakY, 60, 0, 7); c.fill();
-  // the ash plume: stacked puffs leaning with the wind, lit orange beneath
-  for (let i = 0; i < 34; i++) {
-    const t = i / 33;
-    const px = vx + t * t * W * 0.34 + Math.sin(s.time * 0.4 + i) * 8;
-    const py = peakY - 8 - t * H * 0.085;
-    const r = 22 + t * 78;
+  // the ash plume: stacked puffs leaning with the wind, lit orange beneath,
+  // its head hanging over the strip — the twist you can see closing in
+  for (let i = 0; i < 44; i++) {
+    const t = i / 43;
+    const px = vx + t * t * W * 0.30 + Math.sin(s.time * 0.4 + i) * 9;
+    const py = peakY - 8 - t * H * 0.075 + t * t * H * 0.05;
+    const r = 27 + t * 104;
     const pg = c.createRadialGradient(px, py + r * 0.3, 4, px, py, r);
-    pg.addColorStop(0, `rgba(255,${150 - t * 40},90,${0.5 - t * 0.16})`);
-    pg.addColorStop(0.45, `rgba(92,80,98,${0.78 - t * 0.26})`);
-    pg.addColorStop(1, 'rgba(80,72,90,0)');
+    pg.addColorStop(0, `rgba(255,${150 - t * 40},90,${0.55 - t * 0.18})`);
+    pg.addColorStop(0.4, `rgba(48,40,58,${0.97 - t * 0.28})`);
+    pg.addColorStop(1, 'rgba(58,50,68,0)');
     c.fillStyle = pg; c.beginPath(); c.arc(px, py, r, 0, 7); c.fill();
   }
+  // ash curtain falling from the plume head toward the strip, ember-lit
+  const headX = vx + W * 0.30, headY = peakY - H * 0.025;
+  for (let i = 0; i < 90; i++) {
+    const fx = headX - 150 + seeded(i * 7 + 3) * 300;
+    const fall = (seeded(i * 11 + 5) + s.time * 0.05) % 1;
+    const fy = headY + 30 + fall * (horizon - headY - 10);
+    c.fillStyle = `rgba(${200 + seeded(i) * 55},${130 + seeded(i * 3) * 60},80,${0.5 * (1 - fall)})`;
+    c.fillRect(fx + fall * 46, fy, 2.6, 7 + fall * 10);
+  }
+  const cg2 = c.createLinearGradient(headX - 170, 0, headX + 170, 0);
+  cg2.addColorStop(0, 'rgba(52,44,58,0)');
+  cg2.addColorStop(0.5, 'rgba(52,44,58,0.5)');
+  cg2.addColorStop(1, 'rgba(52,44,58,0)');
+  c.fillStyle = cg2;
+  c.fillRect(headX - 170, headY + 24, 340, horizon - headY - 8);
 }
 
 function drawClouds(c, W, H, horizon, s) {
@@ -236,6 +305,36 @@ function drawGround(c, W, H, horizon, s) {
     c.fillStyle = pg;
     c.beginPath(); c.ellipse(px, py, pr, pr * 0.26, 0, 0, 7); c.fill();
   }
+  // terraced fields and crop patches filling the mid-ground both sides:
+  // the caldera is farmed, not empty — contour bands, irrigation glints
+  for (let row = 0; row < 7; row++) {
+    const d0 = 0.10 + row * 0.075, d1 = d0 + 0.07;
+    const y0 = groundY(horizon, H, d0), y1 = groundY(horizon, H, d1);
+    const gap = 46 + row * 30;
+    for (const side of [-1, 1]) {
+      const x0 = side < 0 ? -20 : cx + gap;
+      const x1 = side < 0 ? cx - gap : W + 20;
+      const cols = ['rgba(94,122,62,0.55)', 'rgba(168,140,72,0.5)',
+        'rgba(70,104,66,0.55)', 'rgba(140,108,58,0.5)'];
+      c.fillStyle = cols[(row + (side > 0 ? 2 : 0)) % 4];
+      c.beginPath();
+      c.moveTo(x0, y0); c.lineTo(x1, y0 + (side < 0 ? 5 : -3));
+      c.lineTo(x1, y1); c.lineTo(x0, y1 + 4); c.closePath(); c.fill();
+      c.strokeStyle = 'rgba(38,30,24,0.55)'; c.lineWidth = 1.6;
+      c.beginPath(); c.moveTo(x0, y1); c.lineTo(x1, y1); c.stroke();
+      // crop rows
+      c.strokeStyle = 'rgba(30,42,26,0.35)'; c.lineWidth = 1.2;
+      for (let k = 1; k < 4; k++) {
+        const yy = y0 + (y1 - y0) * k / 4;
+        c.beginPath(); c.moveTo(x0 + 8, yy); c.lineTo(x1 - 8, yy + (side < 0 ? 3 : -2)); c.stroke();
+      }
+      // irrigation channel glinting along some terraces
+      if (row % 2 === 0) {
+        c.strokeStyle = 'rgba(140,220,210,0.5)'; c.lineWidth = 2;
+        c.beginPath(); c.moveTo(x0 + 14, y0 + 3); c.lineTo(x1 - 14, y0 + 1); c.stroke();
+      }
+    }
+  }
   // the sulphur road winding to the camp
   c.strokeStyle = 'rgba(232,205,160,0.5)'; c.lineWidth = 5; c.lineCap = 'round';
   c.beginPath();
@@ -247,9 +346,228 @@ function drawGround(c, W, H, horizon, s) {
   drawCamp(c, W, H, horizon, s, cx);
 }
 
+// The caldera town the sample is for: lit windows, a clock tower, parked
+// survey twins, ground crew, carts on the sulphur road, boats on the pool.
+// Three perspective rows flanking the strip so the mid-ground is inhabited.
+function drawTown(c, W, H, horizon, s) {
+  const cx = W / 2 - s.plane.lat * W * 0.30;
+  const roofCols = ['#7a3b2e', '#5d4a68', '#8a5a34', '#4a5d6b', '#96422e'];
+  const wallCols = ['#cbb79a', '#b7a58e', '#d8c4a4', '#a89a88', '#c4a888'];
+  const rows = [
+    { dy: 30, n: 30, hMin: 13, hMax: 22, gap: 52 },
+    { dy: 66, n: 24, hMin: 20, hMax: 34, gap: 88 },
+    { dy: 116, n: 19, hMin: 36, hMax: 58, gap: 148 },
+  ];
+  rows.forEach((row, ri) => {
+    const baseY = horizon + row.dy;
+    // street with lamps along the row
+    c.strokeStyle = 'rgba(30,26,28,0.6)'; c.lineWidth = 3 + ri * 2;
+    c.beginPath(); c.moveTo(0, baseY + 3); c.lineTo(W, baseY + 3); c.stroke();
+    for (let i = 0; i < row.n; i++) {
+      const hx = seeded(ri * 101 + i * 13 + 7) * W;
+      if (Math.abs(hx - cx) < row.gap) continue; // keep the strip clear
+      const hw = (16 + seeded(i * 7 + ri) * 20) * (1 + ri * 0.45);
+      const hh = row.hMin + seeded(i * 11 + ri * 3) * (row.hMax - row.hMin);
+      c.fillStyle = wallCols[Math.floor(seeded(i * 5 + ri) * wallCols.length)];
+      c.fillRect(hx, baseY - hh, hw, hh);
+      c.fillStyle = roofCols[Math.floor(seeded(i * 9 + ri) * roofCols.length)];
+      c.beginPath();
+      c.moveTo(hx - 3, baseY - hh); c.lineTo(hx + hw / 2, baseY - hh - hh * 0.42);
+      c.lineTo(hx + hw + 3, baseY - hh); c.closePath(); c.fill();
+      // lit windows — people are home, waiting on the warning
+      const wins = 2 + Math.floor(seeded(i * 17 + ri) * 4);
+      for (let k = 0; k < wins; k++) {
+        const wx = hx + 3 + seeded(i * 23 + k * 7 + ri) * (hw - 8);
+        const wy = baseY - hh + 4 + seeded(i * 29 + k * 3) * (hh - 10);
+        c.fillStyle = seeded(k + i) > 0.25 ? '#ffd98a' : '#9fd4e8';
+        c.fillRect(wx, wy, 3.4 + ri, 4.4 + ri);
+      }
+      if (seeded(i * 31 + ri) > 0.72) { // chimney smoke
+        c.fillStyle = 'rgba(220,215,210,0.35)';
+        c.beginPath();
+        c.arc(hx + hw * 0.75, baseY - hh - hh * 0.5, 4 + ri * 2, 0, 7); c.fill();
+      }
+    }
+    for (let i = 0; i < 16; i++) { // street lamps
+      const lx = seeded(ri * 57 + i * 19) * W;
+      if (Math.abs(lx - cx) < row.gap - 8) continue;
+      const lg = c.createRadialGradient(lx, baseY - 6 - ri * 4, 1, lx, baseY - 6 - ri * 4, 13 + ri * 5);
+      lg.addColorStop(0, 'rgba(255,210,130,0.9)'); lg.addColorStop(1, 'rgba(255,190,100,0)');
+      c.fillStyle = lg; c.beginPath(); c.arc(lx, baseY - 6 - ri * 4, 13 + ri * 5, 0, 7); c.fill();
+    }
+  });
+  // clock tower, left of the strip — the town's heartbeat
+  const tx = cx - 212, ty = horizon + 104;
+  c.fillStyle = '#8a7a68'; c.fillRect(tx, ty - 96, 30, 96);
+  c.fillStyle = '#5d4a68';
+  c.beginPath(); c.moveTo(tx - 5, ty - 96); c.lineTo(tx + 15, ty - 128);
+  c.lineTo(tx + 35, ty - 96); c.closePath(); c.fill();
+  c.fillStyle = '#ffe9bd'; c.beginPath(); c.arc(tx + 15, ty - 80, 11, 0, 7); c.fill();
+  c.strokeStyle = '#3a2e22'; c.lineWidth = 2;
+  c.beginPath(); c.moveTo(tx + 15, ty - 80); c.lineTo(tx + 15, ty - 88);
+  c.moveTo(tx + 15, ty - 80); c.lineTo(tx + 21, ty - 77); c.stroke();
+  c.fillStyle = '#ffd98a'; c.fillRect(tx + 9, ty - 52, 12, 16);
+  // water tower, right side
+  const wx2 = cx + 238, wy2 = horizon + 92;
+  c.strokeStyle = '#4a4038'; c.lineWidth = 4;
+  c.beginPath();
+  c.moveTo(wx2 - 16, wy2); c.lineTo(wx2 - 8, wy2 - 52);
+  c.moveTo(wx2 + 16, wy2); c.lineTo(wx2 + 8, wy2 - 52); c.stroke();
+  c.fillStyle = '#6b7d8a';
+  c.beginPath(); c.ellipse(wx2, wy2 - 64, 27, 17, 0, 0, 7); c.fill();
+  c.fillStyle = '#54636e'; c.fillRect(wx2 - 27, wy2 - 64, 54, 7);
+  // sulphur pool with boats, left mid-ground
+  const poolX = cx - 252, poolY = horizon + 58;
+  const pg = c.createRadialGradient(poolX, poolY, 4, poolX, poolY, 96);
+  pg.addColorStop(0, 'rgba(110,230,210,0.85)'); pg.addColorStop(1, 'rgba(40,120,115,0)');
+  c.fillStyle = pg;
+  c.beginPath(); c.ellipse(poolX, poolY, 96, 21, 0, 0, 7); c.fill();
+  for (let i = 0; i < 3; i++) {
+    const bx = poolX - 52 + i * 48, by = poolY - 3 + (i % 2) * 6;
+    c.fillStyle = '#3a2e26';
+    c.beginPath(); c.moveTo(bx - 15, by); c.lineTo(bx + 15, by);
+    c.lineTo(bx + 9, by + 7); c.lineTo(bx - 9, by + 7); c.closePath(); c.fill();
+    c.strokeStyle = '#d8d2c4'; c.lineWidth = 1.8;
+    c.beginPath(); c.moveTo(bx, by); c.lineTo(bx, by - 20); c.stroke();
+    c.fillStyle = i % 2 ? '#f2ead8' : '#e86a2e';
+    c.beginPath(); c.moveTo(bx, by - 20); c.lineTo(bx + 11, by - 2); c.lineTo(bx, by - 2);
+    c.closePath(); c.fill();
+    c.fillStyle = '#ffd98a'; c.fillRect(bx - 2, by - 4, 4, 4);
+  }
+  // parked survey twins waiting out the storm, both sides of the strip
+  drawParkedTwin(c, cx - 302, horizon + 140, 1, '#4f7d8c');
+  drawParkedTwin(c, cx + 262, horizon + 166, -1, '#c73e54');
+  // ground crew in hi-vis + follow-me truck with flashing beacon
+  drawCrew(c, cx - 168, horizon + 176, s, 6);
+  drawCrew(c, cx + 176, horizon + 182, s, 5);
+  const trx = cx + 128, tryY = horizon + 190;
+  c.fillStyle = '#e8b13c'; c.fillRect(trx, tryY - 17, 46, 15);
+  c.fillStyle = '#27313d'; c.fillRect(trx + 32, tryY - 26, 15, 11);
+  c.fillStyle = '#17191d';
+  c.beginPath(); c.arc(trx + 10, tryY - 1, 6, 0, 7); c.arc(trx + 37, tryY - 1, 6, 0, 7); c.fill();
+  if (Math.floor(s.time * 2.2) % 2 === 0) {
+    c.fillStyle = '#ffb35c'; c.beginPath(); c.arc(trx + 39, tryY - 30, 5, 0, 7); c.fill();
+  }
+  // carts with headlights on the sulphur road
+  for (let i = 0; i < 3; i++) {
+    const gx = cx - 330 + i * 92, gy = horizon + 148 + i * 17;
+    c.fillStyle = '#5d4a38'; c.fillRect(gx, gy - 11, 30, 11);
+    c.fillStyle = '#17191d';
+    c.beginPath(); c.arc(gx + 7, gy + 1, 5, 0, 7); c.arc(gx + 24, gy + 1, 5, 0, 7); c.fill();
+    const hg = c.createRadialGradient(gx + 32, gy - 6, 1, gx + 32, gy - 6, 17);
+    hg.addColorStop(0, 'rgba(255,236,190,0.95)'); hg.addColorStop(1, 'rgba(255,220,160,0)');
+    c.fillStyle = hg; c.beginPath(); c.arc(gx + 32, gy - 6, 17, 0, 7); c.fill();
+  }
+}
+
+function drawParkedTwin(c, x, y, flip, paint) {
+  c.save(); c.translate(x, y); c.scale(flip, 1);
+  c.fillStyle = 'rgba(10,8,8,0.35)';
+  c.beginPath(); c.ellipse(0, 6, 62, 8, 0, 0, 7); c.fill();
+  c.fillStyle = paint;
+  c.beginPath(); c.ellipse(0, -14, 46, 13, 0, 0, 7); c.fill(); // fuselage
+  c.fillRect(-58, -30, 104, 8); // wing
+  c.fillRect(-50, -44, 7, 22); // fin
+  c.fillStyle = '#1d2733';
+  c.beginPath(); c.ellipse(30, -20, 13, 7, 0, 0, 7); c.fill(); // glass
+  c.fillStyle = '#ffe2a0'; c.fillRect(-16, -19, 6, 6); c.fillRect(-4, -19, 6, 6);
+  c.strokeStyle = '#c9ced6'; c.lineWidth = 3;
+  c.beginPath(); c.moveTo(-24, -6); c.lineTo(-24, 4); c.moveTo(24, -6); c.lineTo(24, 4); c.stroke();
+  c.fillStyle = '#17191d';
+  c.beginPath(); c.arc(-24, 6, 6, 0, 7); c.arc(24, 6, 6, 0, 7); c.fill();
+  c.restore();
+}
+
+function drawCrew(c, x, y, s, n) {
+  for (let i = 0; i < n; i++) {
+    const px = x + (seeded(i * 13 + x) - 0.5) * 74;
+    const py = y + (seeded(i * 7 + x) - 0.5) * 12;
+    const bob = Math.sin(s.time * 3 + i * 1.7) * 1.2;
+    c.fillStyle = '#2c3038'; c.fillRect(px - 2.4, py - 9 + bob, 4.8, 9); // legs
+    c.fillStyle = '#ff8c2e'; c.fillRect(px - 3.4, py - 19 + bob, 6.8, 11); // hi-vis
+    c.fillStyle = '#e8c39a'; c.beginPath(); c.arc(px, py - 23 + bob, 3.6, 0, 7); c.fill();
+    if (i === 0) { // marshaller wands up
+      c.strokeStyle = '#ff5545'; c.lineWidth = 2.4;
+      c.beginPath();
+      c.moveTo(px - 3, py - 17 + bob); c.lineTo(px - 11, py - 28 + bob);
+      c.moveTo(px + 3, py - 17 + bob); c.lineTo(px + 11, py - 28 + bob);
+      c.stroke();
+    }
+  }
+}
+
+// Rhea Voss in the Sable Tern, racing the same rings — visible in the scene,
+// intent tagged, dashed race line to the threshold she is diving for.
+function drawRival(c, W, H, horizon, s) {
+  const rv = s.rival;
+  const dist = rv.along - s.plane.along;
+  if (dist < -0.4 || dist > 6.5 || rv.arrived) return;
+  const p = projectAhead(W, H, horizon, s, Math.max(0.18, dist), rv.lat, rv.altFt);
+  const sc = Math.max(0.24, Math.min(1.15, p.scale)) * 0.74;
+  // race line to the strip threshold
+  const th = projectAhead(W, H, horizon, s,
+    Math.max(0.15, s.courseLen - s.plane.along), 0, 0);
+  c.strokeStyle = 'rgba(95,240,200,0.4)'; c.lineWidth = 2; c.setLineDash([7, 7]);
+  c.beginPath(); c.moveTo(p.x, p.y + 16 * sc);
+  c.lineTo(th.x, th.y + 90 * th.scale); c.stroke(); c.setLineDash([]);
+  c.save(); c.translate(p.x, p.y); c.scale(sc, sc);
+  c.rotate(0.10 + Math.sin(s.time * 1.8) * 0.03);
+  // wing + nacelles + prop discs
+  c.fillStyle = '#2e7d74';
+  c.beginPath();
+  c.moveTo(-118, -12); c.quadraticCurveTo(0, -26, 118, -12);
+  c.lineTo(112, 2); c.quadraticCurveTo(0, 10, -112, 2); c.closePath(); c.fill();
+  for (const side of [-1, 1]) {
+    c.fillStyle = '#25665e';
+    c.beginPath(); c.ellipse(side * 58, 2, 17, 26, 0, 0, 7); c.fill();
+    c.fillStyle = 'rgba(220,228,238,0.20)';
+    c.beginPath(); c.ellipse(side * 58, -26, 30, 11, 0, 0, 7); c.fill();
+    c.strokeStyle = 'rgba(230,236,244,0.5)'; c.lineWidth = 2;
+    c.beginPath(); c.ellipse(side * 58, -26, 30, 11, 0, 0, 7); c.stroke();
+  }
+  // fuselage, cream over teal, tail toward camera
+  const bg = c.createLinearGradient(-24, 0, 24, 0);
+  bg.addColorStop(0, '#cbbf9f'); bg.addColorStop(0.5, '#f4ead8'); bg.addColorStop(1, '#b3a582');
+  c.fillStyle = bg;
+  c.beginPath();
+  c.moveTo(0, -52); c.quadraticCurveTo(24, -44, 25, -8);
+  c.quadraticCurveTo(24, 34, 0, 48); c.quadraticCurveTo(-24, 34, -25, -8);
+  c.quadraticCurveTo(-24, -44, 0, -52); c.closePath(); c.fill();
+  c.fillStyle = '#2e7d74'; c.fillRect(-25, -4, 50, 9);
+  c.fillStyle = '#1d3a4a';
+  c.beginPath(); c.ellipse(0, -34, 14, 12, 0, 0, 7); c.fill();
+  c.fillStyle = '#ffe2a0';
+  for (let i = 0; i < 3; i++) {
+    c.beginPath(); c.ellipse(-19, -8 + i * 15, 3.4, 4.6, 0, 0, 7); c.fill();
+    c.beginPath(); c.ellipse(19, -8 + i * 15, 3.4, 4.6, 0, 0, 7); c.fill();
+  }
+  c.fillStyle = '#25665e';
+  c.beginPath();
+  c.moveTo(-64, 40); c.quadraticCurveTo(0, 30, 64, 40);
+  c.lineTo(58, 52); c.quadraticCurveTo(0, 44, -58, 52); c.closePath(); c.fill();
+  c.fillStyle = '#1d2733';
+  c.beginPath(); c.moveTo(-6, 48); c.lineTo(-4, 6); c.lineTo(6, 6); c.lineTo(7, 48);
+  c.closePath(); c.fill();
+  c.fillStyle = '#ffd98a'; c.fillRect(-5, 22, 11, 5);
+  // nav lights
+  c.fillStyle = '#ff4030'; c.beginPath(); c.arc(-116, -8, 4, 0, 7); c.fill();
+  c.fillStyle = '#35e065'; c.beginPath(); c.arc(116, -8, 4, 0, 7); c.fill();
+  c.restore();
+  if (s.mode === 'fly' || s.mode === 'landing') {
+    const gap = Math.abs(dist).toFixed(1);
+    const where = dist >= 0 ? `${gap} NM AHEAD` : `${gap} NM BEHIND YOU`;
+    const intent = s.stage < 2
+      ? `Sable Tern diving for ring ${s.stage + 1} · first +400 cr`
+      : 'Sable Tern diving for the strip · first +400 cr';
+    sceneTag(c, Math.max(336, Math.min(W - 640, p.x - 130)), Math.max(188, p.y - 104), 262,
+      `RHEA VOSS — ${where}`, intent,
+      'rgba(95,240,200,0.85)', p.x, p.y - 34 * sc);
+  }
+}
+
 function drawCamp(c, W, H, horizon, s, cx) {
   const baseY = groundY(horizon, H, 0.42);
-  const bx = cx + W * 0.185;
+  const bx = cx + W * 0.115;
   const scale = 0.8 + Math.max(0, 1 - Math.abs(s.plane.along - s.courseLen) / 6) * 0.7;
   // hangar
   c.fillStyle = '#3a3f4a';
@@ -259,8 +577,16 @@ function drawCamp(c, W, H, horizon, s, cx) {
   c.lineTo(bx + 104 * scale, baseY); c.closePath(); c.fill();
   c.fillStyle = '#ffd98a';
   for (let i = 0; i < 4; i++) c.fillRect(bx + (12 + i * 24) * scale, baseY - 24 * scale, 11 * scale, 13 * scale);
-  // tower with lit cab — Ines is in there
-  const tx = bx + 132 * scale;
+  // fuel drums, crates and a windsock-side fire tender by the hangar door
+  for (let i = 0; i < 5; i++) {
+    c.fillStyle = i % 2 ? '#8a4a2e' : '#4f7d8c';
+    c.fillRect(bx - 58 * scale + i * 13 * scale, baseY - 15 * scale, 10 * scale, 15 * scale);
+  }
+  c.fillStyle = '#6b5138';
+  c.fillRect(bx + 112 * scale, baseY - 18 * scale, 22 * scale, 18 * scale);
+  c.fillRect(bx + 118 * scale, baseY - 34 * scale, 17 * scale, 16 * scale);
+  // tower with lit cab — Ines is in there, between strip and hangar
+  const tx = bx - 44 * scale;
   c.fillStyle = '#2c3038'; c.fillRect(tx, baseY - 78 * scale, 15 * scale, 78 * scale);
   c.fillStyle = '#ffe2a0'; c.fillRect(tx - 7 * scale, baseY - 96 * scale, 29 * scale, 20 * scale);
   c.fillStyle = '#23262e'; c.fillRect(tx - 9 * scale, baseY - 102 * scale, 33 * scale, 7 * scale);
@@ -341,6 +667,20 @@ function drawRunway(c, W, H, horizon, s) {
       c.fillStyle = lg; c.beginPath(); c.arc(p.x + side * wdt, yy, r * 3.4, 0, 7); c.fill();
     }
   }
+  // approach light line running out from the threshold toward the camera,
+  // sequenced flashers racing you down final
+  for (let i = 0; i < 7; i++) {
+    const p = projectAhead(W, H, horizon, s, Math.max(0.08, dist - 0.12 - i * 0.16), 0, 0);
+    const yy = p.y + 120 * p.scale;
+    const seq = Math.floor(s.time * 3 - i) % 7 === 0;
+    const r = Math.max(2, (seq ? 8 : 4.5) * p.scale);
+    const lg = c.createRadialGradient(p.x, yy, 1, p.x, yy, r * 3);
+    lg.addColorStop(0, seq ? 'rgba(255,255,240,1)' : 'rgba(255,230,180,0.85)');
+    lg.addColorStop(1, 'rgba(255,210,140,0)');
+    c.fillStyle = lg; c.beginPath(); c.arc(p.x, yy, r * 3, 0, 7); c.fill();
+    c.strokeStyle = 'rgba(216,210,196,0.7)'; c.lineWidth = Math.max(1, 2.4 * p.scale);
+    c.beginPath(); c.moveTo(p.x - 16 * p.scale, yy); c.lineTo(p.x + 16 * p.scale, yy); c.stroke();
+  }
   // PAPI lights: two red two white means on glidepath
   const papi = projectAhead(W, H, horizon, s, Math.max(0.3, dist + 0.25), -0.16, 0);
   const idealAlt = Math.max(0, dist) * 320;
@@ -399,8 +739,13 @@ function drawAshCells(c, W, H, horizon, s) {
     const dist = cell.along - s.plane.along;
     if (dist < -0.3 || dist > 8) return;
     const p = projectAhead(W, H, horizon, s, Math.max(0.15, dist), cell.lat, cell.altFt);
-    const r = Math.max(16, 150 * p.scale);
-    for (let i = 0; i < 12; i++) {
+    const r = Math.max(18, 188 * p.scale);
+    // bruised halo so the cell reads against sky and ground alike
+    const halo = c.createRadialGradient(p.x, p.y, r * 0.3, p.x, p.y, r * 1.35);
+    halo.addColorStop(0, 'rgba(30,24,36,0.55)');
+    halo.addColorStop(1, 'rgba(30,24,36,0)');
+    c.fillStyle = halo; c.beginPath(); c.arc(p.x, p.y, r * 1.35, 0, 7); c.fill();
+    for (let i = 0; i < 16; i++) {
       const px = p.x + (seeded(cell.seed + i * 3) - 0.5) * r * 1.5;
       const py = p.y + (seeded(cell.seed + i * 5) - 0.5) * r * 0.9;
       const pr = r * (0.34 + seeded(cell.seed + i) * 0.4);
@@ -412,10 +757,10 @@ function drawAshCells(c, W, H, horizon, s) {
     }
     // ember sparks inside the cell
     c.fillStyle = 'rgba(255,150,70,0.9)';
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 24; i++) {
       const px = p.x + (seeded(cell.seed * 2 + i * 7 + Math.floor(s.time * 3)) - 0.5) * r * 1.4;
       const py = p.y + (seeded(cell.seed * 3 + i * 11) - 0.5) * r * 0.8;
-      c.fillRect(px, py, 2.4, 2.4);
+      c.fillRect(px, py, 3.2, 3.2);
     }
   });
 }

@@ -11,6 +11,7 @@ export function applyShot(s, name, setupSortie) {
     s.unlockedAll = true;
     s.plane.altFt = 3200; s.plane.speedKt = 132; s.plane.throttle = 0.62;
     s.plane.along = s.courseLen - 5.2; s.stormLeft = 268;
+    s.rival.along = s.plane.along + 1.5; s.rival.lat = 0.34; s.rival.altFt = 3450;
     s.time = 14.2;
     return;
   }
@@ -29,6 +30,7 @@ export function applyShot(s, name, setupSortie) {
     s.rings[1].lat = 0.28; s.rings[1].altFt = 4500; s.plane.bank = -0.18; s.plane.pitch = 0.05;
     s.plane.throttle = 0.71; s.plane.vsiFpm = 640;
     s.plane.along = s.rings[1].along - 2.2;
+    s.rival.along = s.plane.along + 0.8; s.rival.lat = 0.30; s.rival.altFt = 4650;
     s.radioText = RADIO_LINES.ash;
     s.time = 9.6;
     return;
@@ -70,7 +72,10 @@ export function applyShot(s, name, setupSortie) {
   s.plane.lat = 0.07; s.plane.bank = 0.10; s.plane.pitch = -0.045;
   s.plane.throttle = 0.58; s.plane.vsiFpm = -520;
   s.plane.along = s.courseLen - 1.6;
-  s.ashCells.push({ along: s.plane.along + 2.3, lat: -0.62, altFt: 2100, seed: 777 });
+  // ash cell hanging over final, Rhea diving for the same strip ahead-right:
+  // the cover shows the threat and the race, not just the instruments
+  s.ashCells = [{ along: s.plane.along + 1.05, lat: -0.42, altFt: 1900, seed: 777 }];
+  s.rival.along = s.plane.along + 0.75; s.rival.lat = 0.30; s.rival.altFt = 1900;
   s.radioText = RADIO_LINES.final;
   s.time = 17.8;
 }

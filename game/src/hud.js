@@ -52,7 +52,7 @@ export function drawHUD(c, W, H, s) {
     txt(c, s.message, W / 2, 118, 34, TEAL, 'center', 800);
     c.restore();
   }
-  if (s.plane.speedKt < 78 && s.plane.altFt > 60) {
+  if (s.plane.speedKt < (s.pods ? 78 : 70) && s.plane.altFt > 60) {
     if (Math.floor(s.time * 3) % 2 === 0) txt(c, '⚠ STALL — NOSE DOWN, POWER UP', W / 2, 152, 24, RED, 'center', 800);
   }
 }
@@ -105,7 +105,7 @@ function drawDamagePanel(c, s) {
 }
 
 function drawThreatPanel(c, W, s) {
-  const w = 322, x = W - w - 14, y = 70;
+  const w = 352, x = W - w - 14, y = 70;
   panel(c, x, y, w, 104, 0.8);
   txt(c, 'NEAREST THREAT', x + 14, y + 25, 14, RED, 'left', 800);
   const t = s.threat;
@@ -119,22 +119,48 @@ function drawThreatPanel(c, W, s) {
 }
 
 function drawDecisionPanel(c, W, s) {
-  const w = 322, x = W - w - 14, y = 184;
-  const d = s.decision;
-  panel(c, x, y, w, 196, 0.84);
-  txt(c, 'BINGO DECISION — PRICED EXACTLY', x + 14, y + 26, 14.5, AMBER, 'left', 800);
-  // press on
-  c.fillStyle = 'rgba(95,240,200,0.13)'; roundRect(c, x + 10, y + 36, w - 20, 62, 8); c.fill();
-  txt(c, `PRESS ON → VEYRA STRIP ${d.stripNm.toFixed(1)} NM`, x + 20, y + 58, 15.5, TEAL, 'left', 800);
-  txt(c, `lands with ~${d.landFuelKg} kg · keeps sample +${d.sampleCr} cr`, x + 20, y + 80, 13.5, INK, 'left', 600);
-  txt(c, `risk: storm shuts strip in ${fmtClock(s.stormLeft)}`, x + 20, y + 95, 12.5, DIM, 'left', 600);
-  // divert
-  c.fillStyle = 'rgba(255,179,92,0.13)'; roundRect(c, x + 10, y + 104, w - 20, 52, 8); c.fill();
-  txt(c, `DIVERT [X] → ORO FLATS ${d.divertNm.toFixed(1)} NM`, x + 20, y + 126, 15.5, AMBER, 'left', 800);
-  txt(c, `safe, but repair ${d.repairCr} cr · sample lost`, x + 20, y + 148, 13.5, INK, 'left', 600);
-  // scarce resource, two exact uses
-  txt(c, `DE-ICE ×${s.deice}: [1] clear pitot → true airspeed`, x + 14, y + 174, 13.5, '#cfe8ff', 'left', 700);
-  txt(c, `[2] clear windshield → rings visible to 4 NM`, x + 14, y + 192, 13.5, '#cfe8ff', 'left', 700);
+  // The forecast table: four playable ways out, each with its exact outcome.
+  const w = 352, x = W - w - 14, y = 182;
+  const f = s.forecast;
+  panel(c, x, y, w, 290, 0.86);
+  txt(c, 'FORECAST — 4 WAYS OUT, PRICED EXACTLY', x + 14, y + 25, 14.5, AMBER, 'left', 800);
+  const goalWord = s.stage < 2 ? `ring ${s.stage + 1}` : 'strip';
+  const rows = [
+    { key: 'V', col: TEAL, bg: 'rgba(95,240,200,0.14)', live: !s.committed,
+      title: `[V] PRESS ON → VEYRA STRIP ${f.press.stripNm.toFixed(1)} NM`,
+      detail: `land ~${f.press.landFuelKg} kg · sample +${f.press.sampleCr.toLocaleString()} cr · margin ${f.press.marginSec >= 0 ? '+' : '−'}${fmtClock(Math.abs(f.press.marginSec))}`,
+      note: s.committed ? 'COMMITTED — divert closed, +300 cr on landing'
+        : 'commit: divert closes, +300 cr if you make it' },
+    { key: 'X', col: AMBER, bg: 'rgba(255,179,92,0.14)', live: !s.committed,
+      title: `[X] DIVERT → ORO FLATS ${f.divert.divertNm.toFixed(1)} NM`,
+      detail: `repair ${f.divert.repairCr} cr · sample lost · land ~${f.divert.landFuelKg} kg`,
+      note: s.committed ? 'closed — you pressed on' : 'safe field, alive beats heroic' },
+    { key: 'C', col: '#cfe8ff', bg: 'rgba(140,190,255,0.13)', live: s.climbT <= 0,
+      title: `[C] CLIMB OVER ASH → ${f.climb.targetFt.toLocaleString()} FT`,
+      detail: `+${f.climb.extraKg} kg fuel · ${f.climb.minutes.toFixed(1)} min · ${goalWord} ${f.climb.reachable ? 'YES' : 'NO'}, land ~${f.climb.landFuelKg} kg`,
+      note: s.climbT > 0 ? 'zoom climb running — speed bleeding' : 'zoom climb, speed bleeds 22 kt' },
+    { key: 'J', col: '#ffb3d9', bg: 'rgba(255,150,200,0.12)', live: s.pods,
+      title: `[J] JETTISON SAMPLE PODS −${f.jettison.weightKg} KG`,
+      detail: s.pods
+        ? `saves ${f.jettison.savesKg} kg · −${f.jettison.creditsLostCr.toLocaleString()} cr · touch −8 kt, stall 70`
+        : 'pods gone — already light, stall 70 kt',
+      note: s.pods ? 'lighter and slower to stall, sample is gone' : 'nothing left to throw' },
+  ];
+  rows.forEach((r, i) => {
+    const ry = y + 34 + i * 59;
+    c.save();
+    if (!r.live) c.globalAlpha = 0.45;
+    c.fillStyle = r.bg; roundRect(c, x + 10, ry, w - 20, 55, 8); c.fill();
+    if (i === 0 && s.committed) {
+      c.strokeStyle = TEAL; c.lineWidth = 2; roundRect(c, x + 10, ry, w - 20, 55, 8); c.stroke();
+    }
+    txt(c, r.title, x + 20, ry + 19, 14.5, r.col, 'left', 800);
+    txt(c, r.detail, x + 20, ry + 36, 12.5, INK, 'left', 650);
+    txt(c, r.note, x + 20, ry + 50, 10.5, DIM, 'left', 600);
+    c.restore();
+  });
+  txt(c, `DE-ICE ×${s.deice}: [1] pitot → true speed · [2] glass → rings 4 NM`,
+    x + 14, y + 282, 12.5, '#cfe8ff', 'left', 700);
 }
 
 function drawPlanAndRadio(c, W, H, s) {
@@ -149,7 +175,7 @@ function drawPlanAndRadio(c, W, H, s) {
   // controls reminder, bottom-right
   panel(c, W - 374, y - 46, 360, 38, 0.72);
   txt(c, '←→ roll · ↑↓ pitch · W/S throttle · F flaps · G gear', W - 360, y - 30, 13, DIM, 'left', 700);
-  txt(c, 'Mouse steers too · P pause · H help · M mute', W - 360, y - 13, 13, DIM, 'left', 600);
+  txt(c, 'V press on · X divert · C climb ash · J jettison pods', W - 360, y - 13, 13, DIM, 'left', 600);
 }
 
 function gauge(c, x, y, r, label, value, frac, col, sub) {
@@ -232,10 +258,10 @@ export function drawTitle(c, W, H, s) {
   txt(c, 'ASH SURVEY OVER MOUNT VEYRA — EIGHT SORTIES BEFORE CYCLONE VESPERA CLOSES THE FIELD',
     W / 2, 162, 17, TEAL, 'center', 800);
   panel(c, W / 2 - 470, 190, 940, 118, 0.82);
-  wrapText(c, 'You fly the survey twin that samples Veyra\'s ash plume so the town below gets its ' +
-    'evacuation warning. Thread the sample rings, nurse a hurt aeroplane home through ash cells ' +
-    'and crosswinds, and decide — with exact numbers — when to press on and when to divert. ' +
-    'Ines Quill talks you down from the tower. The storm does not negotiate.',
+  wrapText(c, 'You fly the survey twin that samples Veyra\'s ash plume so the caldera town gets its ' +
+    'evacuation warning — while Rhea Voss races you ring to ring for the strip bonus. Pick from ' +
+    'the forecast table: press on, divert, climb over the ash, or jettison the pods, every ' +
+    'outcome priced exactly. Ines Quill talks you down. The storm does not negotiate.',
     W / 2 - 440, 222, 880, 17, INK, 25);
   // aircraft cards
   s.aircraftChoices.forEach((a, i) => {
@@ -252,7 +278,7 @@ export function drawTitle(c, W, H, s) {
     txt(c, `KEY ${i + 1}`, x + w - 14, y + 58, 12, TEAL, 'right', 800);
   });
   txt(c, 'ENTER / CLICK — FLY SORTIE 1: FIRST ASH', W / 2, 540, 30, TEAL, 'center', 900);
-  txt(c, '←→ roll · ↑↓ pitch · W/S throttle · F flaps · G gear · X divert · 1/2 de-ice · P pause · H help',
+  txt(c, '←→ roll · ↑↓ pitch · W/S throttle · F flaps · G gear · V/X/C/J forecast · 1/2 de-ice · H help',
     W / 2, 576, 16, INK, 'center', 700);
   txt(c, '8 SORTIES · 24 STAGES · 4 AIRCRAFT · 20 REFITS · 24 FEATS', W / 2, 606, 16, '#ffd98a', 'center', 800);
   drawTotalsStrip(c, W, H, s);
@@ -320,8 +346,10 @@ export function drawHelp(c, W, H, s) {
     '',
     '← → or A/D — roll (bank turns you)      ↑ ↓ — pitch      W/S — throttle',
     'Mouse — hold and move to steer          F — flaps       G — landing gear',
-    '1 / 2 — spend de-ice fluid              X — divert to Oro Flats (priced on screen)',
-    'P — pause        H — this help          M — mute        R — restart sortie',
+    '1 / 2 — spend de-ice fluid              P — pause       H — this help',
+    'Forecast table, four priced ways out:  V — press on (commit, +300 cr, no divert)',
+    'X — divert to Oro Flats   C — zoom-climb over ash   J — jettison sample pods',
+    'Rhea Voss races you to the strip every sortie: touch first for +400 cr.',
     '',
     'Ash cells hurt components, and every hurt component changes how she flies:',
     'a stuck flap rolls you, a hurt engine yaws you, an iced pitot lies about speed.',
@@ -332,7 +360,7 @@ export function drawHelp(c, W, H, s) {
     'Fuel is bingo when the gauge says so — the decision box prices both ways out.',
   ];
   lines.forEach((line, i) => {
-    txt(c, line, W / 2 - 396, 182 + i * 27, 16, i === 0 ? INK : DIM, 'left', i < 2 ? 700 : 600);
+    txt(c, line, W / 2 - 396, 176 + i * 24, 15.5, i === 0 ? INK : DIM, 'left', i < 2 ? 700 : 600);
   });
   txt(c, 'H or P — BACK TO THE SKY', W / 2, 578, 20, TEAL, 'center', 800);
 }

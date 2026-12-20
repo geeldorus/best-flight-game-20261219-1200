@@ -26,6 +26,9 @@ const s = {
   refits: new Set(), refitChoices: [], featsEarned: [],
   radioText: RADIO_LINES.start, planText: '', threat: null,
   decision: { stripNm: 9.6, landFuelKg: 400, sampleCr: 0, divertNm: 3.8, repairCr: 0 },
+  forecast: null, pods: true, podFallT: 0, climbT: 0, committed: false,
+  rival: { name: 'RHEA VOSS · SABLE TERN', along: -0.6, lat: 0.42, altFt: 2900,
+    speedKt: 154, arrived: false },
   message: '', messageT: 0, lastResult: '', nextSortie: SORTIES[1],
   won: false, endTitle: '', endText: '', help: false, paused: false,
   ashTimer: 0, gustTimer: 4, radioTimer: 0,
@@ -70,6 +73,11 @@ function setupSortie(index) {
   ];
   s.radioText = index === 7 ? RADIO_LINES.final : RADIO_LINES.start;
   s.ashTimer = 0; s.gustTimer = 3 + seeded(index) * 3;
+  s.pods = true; s.podFallT = 0; s.climbT = 0; s.committed = false;
+  // Rhea Voss flies the same rings for the rival survey firm, a beat behind
+  // you at the start and faster every sortie — the strip pays whoever is first.
+  s.rival = { name: 'RHEA VOSS · SABLE TERN', along: -0.6 - index * 0.05,
+    lat: 0.42, altFt: gate + 150, speedKt: 148 + index * 5, arrived: false };
   updateDerived();
 }
 
@@ -87,14 +95,41 @@ function radio(line) { s.radioText = line; sfx.squelch(); }
 function updateDerived() {
   const p = s.plane;
   const stripNm = Math.max(0, s.courseLen - p.along);
-  const burnPerNm = 34 + p.throttle * 26;
+  const podFactor = s.pods ? 1 : 0.82; // pods gone: 180 kg lighter, 18% less burn
+  const burnPerNm = (34 + p.throttle * 26) * podFactor;
   const hurtCount = Object.keys(s.damage).length;
+  const sampleCr = s.pods ? s.sortie.pay + (s.refits.has('pods') ? 120 : 0) : 0;
   s.decision = {
     stripNm,
     landFuelKg: Math.round(s.fuelKg - stripNm * burnPerNm),
-    sampleCr: s.sortie.pay + (s.refits.has('pods') ? 120 : 0),
+    sampleCr,
     divertNm: 3.8,
     repairCr: 180 + hurtCount * 140,
+  };
+  // The forecast table: four ways out of the next three minutes, each priced
+  // from live state with the same arithmetic the flight model will charge.
+  const groundNmPerSec = Math.max(0.02, p.speedKt / 3600 * 2.4);
+  const etaSec = stripNm / groundNmPerSec;
+  const baseBurnPerSec = (2.2 + p.throttle * 6.5) * (s.aircraft.topKt / 196) * podFactor;
+  let ashTopFt = p.altFt + 900;
+  for (const cell of s.ashCells) {
+    const d = cell.along - p.along;
+    if (d > -0.2 && d < 3.2) ashTopFt = Math.max(ashTopFt, cell.altFt + 900);
+  }
+  const climbFt = Math.max(240, ashTopFt - p.altFt);
+  const climbMin = climbFt / 2600; // zoom climb rate, speed bleeds off
+  const climbExtraKg = Math.round(climbMin * 60 * baseBurnPerSec * 0.5);
+  const landAfterClimbKg = Math.round(s.fuelKg - climbExtraKg - stripNm * burnPerNm);
+  s.forecast = {
+    press: { stripNm, landFuelKg: s.decision.landFuelKg, sampleCr,
+      etaSec, marginSec: s.stormLeft - etaSec },
+    divert: { divertNm: 3.8, repairCr: s.decision.repairCr, sampleLostCr: sampleCr,
+      landFuelKg: Math.round(s.fuelKg - 3.8 * burnPerNm) },
+    climb: { targetFt: Math.round(p.altFt + climbFt), climbFt: Math.round(climbFt),
+      extraKg: climbExtraKg, minutes: climbMin, landFuelKg: landAfterClimbKg,
+      reachable: landAfterClimbKg > 0 },
+    jettison: { weightKg: 180, savesKg: Math.round(stripNm * burnPerNm * 0.18),
+      creditsLostCr: sampleCr, touchDeltaKt: -8, stallKt: 70 },
   };
   // nearest ash cell ahead becomes the labelled threat
   let best = null;
@@ -175,6 +210,7 @@ function crash(title, text) {
 }
 
 function landNow() {
+  if (s.mode !== 'fly') return; // touchdown pays once, then she rolls out
   const p = s.plane;
   const gentle = p.vsiFpm > -950;
   const onSpeed = p.speedKt <= (s.refits.has('brakes') ? 118 : 108);
@@ -199,22 +235,56 @@ function landNow() {
   }
   s.goals[2].done = true;
   s.score += s.goals[2].pts;
-  const pay = s.sortie.pay + (s.rings.every(r => r.done) ? 200 : 0);
+  let pay = s.pods ? s.sortie.pay + (s.rings.every(r => r.done) ? 200 : 0) : 0;
+  const beatRhea = !s.rival.arrived;
+  if (beatRhea) { pay += 400; s.score += 500; }
+  if (s.committed) { pay += 300; s.score += 400; }
   s.credits += pay;
   sfx.thud(); sfx.stage();
-  showMessage(`TOUCHDOWN — +${s.goals[2].pts} · PAY ${pay} CR`);
+  showMessage(`TOUCHDOWN — +${s.goals[2].pts} · PAY ${pay} CR` +
+    (beatRhea ? ' · BEAT RHEA +400' : '') + (s.committed ? ' · PRESS-ON PAID +300' : ''));
   if (p.speedKt < 92 && gentle) awardFeat('Greased It');
   if (s.damage.engineR) awardFeat('One Engine Wonder');
   if (s.sortieIndex === 0) awardFeat('First Sip');
   if (s.sortieIndex === 5) awardFeat('Dusk Runner');
   if (s.sortieIndex === 6) awardFeat('Rim Dancer');
   radio(RADIO_LINES.landed);
-  setTimeout(() => { if (s.mode === 'fly') endSortie('landed'); }, 900);
   s.mode = 'landing';
+  setTimeout(() => { if (s.mode === 'landing') endSortie('landed'); }, 1400);
+}
+
+function pressOn() {
+  if (s.mode !== 'fly' || s.committed) return;
+  s.committed = true;
+  radio('Pressing on, copied. No divert now — the strip or the basalt, and +300 cr if you make it.');
+  showMessage('COMMITTED — PRESS ON, DIVERT CLOSED, +300 CR ON LANDING');
+  sfx.stage(); updateDerived();
+}
+
+function climbOverAsh() {
+  if (s.mode !== 'fly' || s.climbT > 0) return;
+  const f = s.forecast.climb;
+  s.climbT = f.minutes * 60;
+  showMessage(`ZOOM CLIMB TO ${f.targetFt.toLocaleString()} FT — +${f.extraKg} KG, SPEED BLEEDS`);
+  radio('Climbing over the ash lane. Watch the speed, Survey One.');
+  sfx.stage(); updateDerived();
+}
+
+function jettisonPods() {
+  if (s.mode !== 'fly' || !s.pods) return;
+  const lost = s.forecast.jettison.creditsLostCr;
+  s.pods = false; s.podFallT = 2.4;
+  showMessage(`PODS AWAY — −180 KG, SAMPLE −${lost.toLocaleString()} CR, STALL NOW 70 KT`);
+  radio('Pods away. Lighter, slower to stall — and the scientists just felt that.');
+  sfx.alarm(); updateDerived();
 }
 
 function divert() {
   if (s.mode !== 'fly') return;
+  if (s.committed) {
+    showMessage('DIVERT CLOSED — YOU PRESSED ON. LAND HER.');
+    sfx.alarm(); return;
+  }
   const cost = s.decision.repairCr - (s.refits.has('flares') ? 150 : 0);
   s.credits = Math.max(0, s.credits - Math.max(0, cost));
   awardFeat('Diverted, Not Defeated');
@@ -245,6 +315,15 @@ function update(dt) {
   if (s.messageT > 0) s.messageT -= dt;
   if (s.mode !== 'fly' && s.mode !== 'landing') return;
   const p = s.plane;
+  if (s.mode === 'landing') {
+    // rollout: brakes bite, props idle, no second touchdown hiding in the loop
+    p.speedKt = Math.max(0, p.speedKt - dt * 26);
+    p.along += p.speedKt / 3600 * 2.4 * dt;
+    p.altFt = 0; p.vsiFpm = 0; p.throttle = Math.max(0, p.throttle - dt * 0.8);
+    updateEngine(p.throttle, p.speedKt, !!s.damage.engineR);
+    updateDerived();
+    return;
+  }
 
   // --- controls: keys, or hold mouse and move to steer ---
   let rollIn = 0, pitchIn = 0;
@@ -272,14 +351,18 @@ function update(dt) {
   const thrust = (s.refits.has('engine-tune') ? 1.08 : 1) *
     (s.damage.engineR ? (s.refits.has('oil') ? 0.92 : 0.86) : 1);
   const targetSpeed = 52 + p.throttle * (s.aircraft.topKt - 52) * thrust
-    - Math.max(0, -p.pitch) * 46 - s.flaps * 16 - s.gear * 9;
+    - Math.max(0, -p.pitch) * 46 - s.flaps * 16 - s.gear * 9
+    - (s.climbT > 0 ? 22 : 0) - (s.pods ? 0 : 6); // zoom climb bleeds speed; light pods-off too
   p.speedKt += (targetSpeed - p.speedKt) * Math.min(1, dt * 0.55);
-  const stall = p.speedKt < 78;
+  const stallKt = s.pods ? 78 : 70; // 180 kg of pods gone, she stalls 8 kt slower
+  const stall = p.speedKt < stallKt;
   if (stall && Math.floor(s.time * 2) !== Math.floor((s.time - dt) * 2)) sfx.stall();
 
   const climbPower = s.aircraft.climb * (s.refits.has('props') ? 1.15 : 1);
   let vsi = -p.pitch * p.speedKt * 26 * climbPower - s.flaps * 120;
-  if (stall) vsi -= (78 - p.speedKt) * 55;
+  if (s.climbT > 0) { s.climbT -= dt; vsi += 1700; } // forecast zoom climb, ~2,600 fpm all-in
+  if (s.podFallT > 0) s.podFallT -= dt;
+  if (stall) vsi -= (stallKt - p.speedKt) * 55;
   if (p.throttle < 0.25) vsi -= 260;
   p.vsiFpm += (vsi - p.vsiFpm) * Math.min(1, dt * 2.2);
   p.altFt += p.vsiFpm * dt / 60;
@@ -289,8 +372,23 @@ function update(dt) {
   p.along += groundSpeedNm * dt * Math.cos(p.bank * 0.5);
   p.lat += (p.bank * 0.055 + s.sortie.windKt * 0.00045) * dt * (p.speedKt / 120);
 
-  // fuel + storm clocks
-  s.fuelKg -= dt * (2.2 + p.throttle * 6.5) * (s.aircraft.topKt / 196);
+  // fuel + storm clocks (climb charges the forecast's extra half-burn)
+  s.fuelKg -= dt * (2.2 + p.throttle * 6.5) * (s.aircraft.topKt / 196)
+    * (s.pods ? 1 : 0.82) * (s.climbT > 0 ? 1.5 : 1);
+
+  // Rhea races the same course: rings first, then the strip, first down wins
+  const rv = s.rival;
+  if (!rv.arrived) {
+    rv.along += rv.speedKt / 3600 * 2.4 * dt * (1 + 0.04 * Math.sin(s.time * 0.7));
+    const rvTarget = s.stage < 2 ? s.rings[s.stage] : { lat: 0, altFt: 900 };
+    rv.lat += (rvTarget.lat - rv.lat) * Math.min(1, dt * 0.25);
+    rv.altFt += (rvTarget.altFt - rv.altFt) * Math.min(1, dt * 0.2);
+    if (rv.along >= s.courseLen) {
+      rv.arrived = true;
+      radio('Rhea Voss is down first, Survey One. The strip bonus is hers — bring the sample anyway.');
+      showMessage('RHEA TOUCHED FIRST — STRIP BONUS GONE');
+    }
+  }
   s.stormLeft -= dt;
   if (s.fuelKg < 170 && s.fuelKg + dt * 8 >= 170) { radio(RADIO_LINES.bingo); awardFeat('Bingo Brain'); }
   if (s.fuelKg <= 0) {
@@ -451,6 +549,9 @@ addEventListener('keydown', (e) => {
     sfx.click();
   }
   if (k === 'x') divert();
+  if (k === 'v') pressOn();
+  if (k === 'c') climbOverAsh();
+  if (k === 'j') jettisonPods();
   if (k === 'r') { setupSortie(s.sortieIndex); showMessage('SORTIE RESTARTED'); }
   if (k === '1' || k === '2') spendDeice(k);
 });
@@ -516,14 +617,8 @@ setupSortie(0);
 s.mode = 'title';
 if (shotName) {
   applyShot(s, shotName, setupSortie);
-  updateDerived();
-  if (shotName === 'cover') {
-    // exact cover numbers, priced like the real decision box
-    s.decision = { stripNm: 1.6, landFuelKg: 99, sampleCr: 1890, divertNm: 3.8, repairCr: 600 };
-    s.threat = { name: 'ASH CELL', distNm: 2.3, state: 'CLOSING',
-      counter: 'swing LEFT 0.4 NM or drop below 1,200 ft — it chokes the right engine first' };
-    s.planText = 'Hold 092° → sink 520 fpm → touch 104 kt centreline → sample +1,890 cr, strip shuts 3:47';
-  }
+  updateDerived(); // cover numbers are the forecast table's own arithmetic
   frozen = true;
 }
+window.__cinderline = s; // playtest/debug handle: live state, forecast included
 requestAnimationFrame(frame);
